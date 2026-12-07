@@ -2,13 +2,21 @@
 
 启动：uvicorn app.main:app --host 127.0.0.1 --port 8000
 健康检查：GET /api/health
+
+迁移后浏览器只访问一个同源入口：前端构建产物（frontend/dist）由本服务在
+``/`` 下直接提供，页面与 ``/api`` 同 origin；开发期仍由 Vite 把 ``/api``
+代理到本服务（代理目标仅由服务端环境变量 VITE_PROXY_TARGET 配置）。
 """
 from __future__ import annotations
 
+import os
+from pathlib import Path
 from typing import Any
 
 from fastapi import FastAPI, Query
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
 
 from app.config import settings
 from app.routers import ROUTERS
@@ -240,3 +248,30 @@ def management_overview():
 # 否则固定路径会被动态路径抢先匹配。
 for module in ROUTERS:
     app.include_router(module.router)
+
+
+# ========== 同源入口：直接托管前端构建产物（迁移后的唯一浏览器入口） ==========
+# 构建：cd frontend && npm run build；可用 FRONTEND_DIST 覆盖产物目录。
+FRONTEND_DIST = Path(
+    os.environ.get(
+        "FRONTEND_DIST",
+        str(Path(__file__).resolve().parents[2] / "frontend" / "dist"),
+    )
+).resolve()
+
+if FRONTEND_DIST.is_dir() and (FRONTEND_DIST / "index.html").is_file():
+    _assets_dir = FRONTEND_DIST / "assets"
+    if _assets_dir.is_dir():
+        app.mount("/assets", StaticFiles(directory=_assets_dir), name="frontend-assets")
+
+    @app.get("/{spa_path:path}", include_in_schema=False)
+    def serve_spa(spa_path: str) -> FileResponse:
+        """SPA history 路由回退：非 API 的前端路径一律返回 index.html。"""
+        if spa_path.startswith(("api/", "docs", "redoc", "openapi.json")):
+            from fastapi import HTTPException
+
+            raise HTTPException(status_code=404, detail="Not Found")
+        candidate = (FRONTEND_DIST / spa_path).resolve()
+        if FRONTEND_DIST in candidate.parents and candidate.is_file():
+            return FileResponse(candidate)
+        return FileResponse(FRONTEND_DIST / "index.html")

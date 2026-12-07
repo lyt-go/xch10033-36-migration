@@ -11,14 +11,19 @@
 .
 ├── frontend/                 Vue 3 + Vite + TypeScript 前端
 │   ├── src/views/WorkbenchView.vue|tsx  全部模块共享工作台
+│   ├── src/views/MigrationLinkView.vue   实验室切换联控制台（/migration）
 │   ├── src/data/modules.ts              18个业务模块配置
-│   ├── src/api/              统一请求封装
+│   ├── src/api/              统一请求封装（同源 /api）与切换联接口
 │   └── vite.config.ts        dev server 配置（open: false）
 ├── backend/                  FastAPI（Python） 后端
 │   ├── app/routers/resource.py  通用查询/导出/登记/动作接口
+│   ├── app/routers/migration.py  实验室切换联接口（幂等签收/唯一开检/对账）
+│   ├── app/migration/           切换联台账、对端链接与裁决服务
 │   ├── app/services/<key>.py    每个模块独立领域逻辑
 │   ├── app/services/base.py     共享服务骨架
 │   └── app/store.py          内存数据仓库与示例数据
+├── scripts/migration_drill.py   双实例迁移场景验收脚本（make drill）
+├── docs/migration-switch-link.md 迁移架构与协议说明
 ├── .gitignore
 └── docker-compose.yml
 ```
@@ -45,6 +50,29 @@ npm run dev
 
 前端默认监听 `http://127.0.0.1:5173/`，dev server 不会自动打开浏览器，
 需要自己访问。`/api` 由 vite 代理到后端 `http://127.0.0.1:8000`。
+
+### 同源生产入口
+
+`cd frontend && npm run build` 后，后端会自动托管 `frontend/dist`
+（可用 `FRONTEND_DIST` 覆盖），此时浏览器与 `/api` 同源，
+一个端口同时提供页面和接口；前端请求封装已不再读取旧的 `VITE_API_BASE`。
+
+### 样品流转 / 检测结果迁移演练（实验室切换联）
+
+迁移用「实验室切换联」保证旧实例与新版入口两个独立实例之间
+同一原编号只有一次有效签收、一张回执只能开检一次，并支持切回旧入口后
+查到新版已生效的受理。完整设计与接口见
+[`docs/migration-switch-link.md`](docs/migration-switch-link.md)。
+
+```bash
+make drill        # 构建前端并拉起 old/new 两个独立实例跑完整场景（44 项断言）
+```
+
+演练脚本 `scripts/migration_drill.py` 会复现 SP-2026-0003
+「旧实例受理但暂扣应答 → 新入口按原号重试 → 唯一回执开检 → 切回再查」
+以及 SP-2026-0005 在当前有效入口续接的全过程，报告在
+`backend/runtime/drill/report.json`。前端控制台路由为 `/migration`
+（左侧导航「实验室切换联」）。
 
 ## 业务模块
 
